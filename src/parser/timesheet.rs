@@ -247,28 +247,19 @@ fn date_digits_i32(text: &str) -> nom::IResult<&str, i32> {
 }
 
 fn date(text: &str) -> nom::IResult<&str, Date> {
-    let date = sequence::tuple((
+    let (rest, (year, _, month, _, day)) = sequence::tuple((
         date_digits_i32,
         char('-'),
-        date_digits_i32,
+        map_res(digit1, str::parse::<u32>),
         char('-'),
-        date_digits_i32,
-    ))(text);
+        map_res(digit1, str::parse::<u32>),
+    ))(text)?;
 
-    match date {
-        Ok(ok) => Ok((
-            ok.0,
-            Date {
-                date: NaiveDate::from_ymd_opt(
-                    (ok.1).0,
-                    (ok.1).2.try_into().unwrap(),
-                    (ok.1).4.try_into().unwrap(),
-                )
-                .unwrap(),
-            },
-        )),
-        Err(err) => Err(err),
-    }
+    // A recoverable error would let many0 silently stop before the invalid entry.
+    let date = NaiveDate::from_ymd_opt(year, month, day).ok_or_else(|| {
+        nom::Err::Failure(nom::error::Error::new(text, nom::error::ErrorKind::Verify))
+    })?;
+    Ok((rest, Date { date }))
 }
 
 fn time(text: &str) -> nom::IResult<&str, Time> {
@@ -388,6 +379,22 @@ mod tests {
     #[test]
     fn test_parse_date_invalid() {
         date("2022 -01-02").unwrap_err();
+        date("2022-29-11").unwrap_err();
+        date("2023-02-29").unwrap_err();
+        date("2022-04-31").unwrap_err();
+    }
+
+    #[test]
+    fn test_invalid_date_does_not_truncate_entries() {
+        let input = "2022-01-01\n10:00 Working\n2022-29-11\n11:00 Meeting";
+        assert!(parse_entry(input, &Config::empty()).is_err());
+    }
+
+    #[test]
+    fn test_parse_leap_day() {
+        let (rest, parsed) = date("2024-02-29 remaining").unwrap();
+        assert_eq!(" remaining", rest);
+        assert_eq!(29, parsed.day());
     }
 
     #[test]
